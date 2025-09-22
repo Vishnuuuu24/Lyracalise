@@ -7,6 +7,8 @@ import AuthenticationServices
 import UIKit
 import CoreLocation
 import CoreHaptics
+import MusicKit
+import SwiftUI
 
 // A type alias for a lyric line, making the code cleaner.
 typealias LyricEntry = (time: TimeInterval, line: String)
@@ -31,6 +33,30 @@ class LyricSyncManager: ObservableObject {
     // MARK: - Privacy-Safe Background Execution
     @Published var showPrivacyEducation: Bool = false
     private let locationManager = PrivacyLocationManager()
+    
+    // MARK: - User Preferences
+    @AppStorage("musicService") private var musicServicePreference = "auto"
+    
+    // Computed property to determine which music service to use
+    private var shouldUseSpotify: Bool {
+        switch musicServicePreference {
+        case "spotify":
+            return true
+        case "applemusic":
+            return false
+        case "auto":
+            fallthrough
+        default:
+            return SpotifyManager.shared.isLoggedIn
+        }
+    }
+    
+    // MARK: - Enhanced Performance Services
+    private let lyricsService = LyricsService.shared
+    private let cacheManager = LyricsCacheManager.shared
+    private let universalMusicService = UniversalMusicService.shared
+    private let appleMusicManager = AppleMusicManager.shared
+    private var lyricsCancellable: AnyCancellable?
     
     // The full list of lyrics for the current song.
     @Published var loadedLyrics: [LyricEntry] = []
@@ -90,7 +116,7 @@ class LyricSyncManager: ObservableObject {
         if timeSinceLastUpdate > 30 { // No updates for 30 seconds
             print("[LyricSyncManager] Detected stale data, refreshing...")
             // Try to refresh Spotify state
-            if SpotifyManager.shared.isLoggedIn {
+            if shouldUseSpotify {
                 SpotifyManager.shared.fetchCurrentTrack { [weak self] track in
                     if let track = track {
                         self?.handleSpotifyState(track: track)
@@ -129,8 +155,14 @@ class LyricSyncManager: ObservableObject {
     init() {
         stopAll(showStopped: false)
         
+        // Migrate existing file cache to SQLite
+        LyricsMigrationManager.shared.migrateIfNeeded()
+        
         // Clean up expired cache files
         cleanExpiredCache()
+        
+        // Clean up legacy files if needed
+        LyricsMigrationManager.shared.cleanupLegacyFilesIfNeeded()
         
         // Check if this is first launch for privacy education
         let hasSeenPrivacyEducation = UserDefaults.standard.bool(forKey: "hasSeenPrivacyEducation")
@@ -143,17 +175,18 @@ class LyricSyncManager: ObservableObject {
         // IMMEDIATE SYNC BOOST: Force sync on app startup
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             print("[Startup] 🚀 Performing startup sync boost")
+            self.checkAppleMusicStatus()
             self.performStartupSyncBoost()
         }
         
-        if SpotifyManager.shared.isLoggedIn {
+        if shouldUseSpotify {
             print("[LyricSyncManager] Spotify is logged in on launch, starting observation.")
             startSpotifyObservation()
         }
         // Listen for Spotify login state changes
         NotificationCenter.default.addObserver(forName: .spotifyLoginStateChanged, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
-            if SpotifyManager.shared.isLoggedIn {
+            if self.shouldUseSpotify {
                 print("[LyricSyncManager] Spotify login detected, starting observation.")
                 self.startSpotifyObservation()
             } else {
@@ -201,7 +234,7 @@ class LyricSyncManager: ObservableObject {
             }
         }
         
-        if SpotifyManager.shared.isLoggedIn {
+        if shouldUseSpotify {
             SpotifyManager.shared.fetchCurrentTrack { [weak self] track in
                 guard let self = self else { return }
                 
@@ -247,14 +280,14 @@ class LyricSyncManager: ObservableObject {
     }
     
     private func adjustPollingForBackground() {
-        guard SpotifyManager.shared.isLoggedIn else { return }
+        guard shouldUseSpotify else { return }
         print("[LyricSyncManager] App entering background, starting background task")
         startBackgroundTask()
         startSpotifyObservation() // This will use background interval
     }
     
     private func adjustPollingForForeground() {
-        guard SpotifyManager.shared.isLoggedIn else { return }
+        guard shouldUseSpotify else { return }
         print("[LyricSyncManager] App entering foreground, ending background task")
         endBackgroundTask()
         
@@ -293,9 +326,13 @@ class LyricSyncManager: ObservableObject {
     /// Starts the main timer that syncs lyrics with the music player's elapsed time.
     func startSyncing() {
         stopSyncing() // Ensure no previous timer is running
+        
+        // Standard line-level sync only
         syncTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.updateLyricForCurrentTime()
         }
+        print("[LyricSync] 🎵 Started standard line-level sync (100ms precision)")
+        
         updateWidgetSharedData()
     }
 
@@ -379,7 +416,7 @@ class LyricSyncManager: ObservableObject {
         
         self.isStopped = false
         
-        if SpotifyManager.shared.isLoggedIn {
+        if shouldUseSpotify {
             SpotifyManager.shared.fetchCurrentTrack { [weak self] track in
                 guard let self = self else { return }
                 if let track = track {
@@ -400,19 +437,19 @@ class LyricSyncManager: ObservableObject {
                             self.setLyricSyncOffset(milliseconds: progressMs)
                         }
                         self.startSyncing() // Start timer immediately
-                        self.statusMessage = "Auto-synced"
+                        self.statusMessage = "🎯 Perfect sync"
                     } else {
                         print("[Resume] 🔍 No lyrics loaded - starting fresh sync")
                         // No lyrics yet, load them
                         self.loadLyricsForCurrentSong()
-                        self.statusMessage = "Loading..."
+                        self.statusMessage = "🔍 Searching lyrics..."
                     }
                     
                     // Start or update Live Activity
                     Task { await self.smartLiveActivityUpdate() }
                 } else {
                     print("[Resume] ❌ No current track found")
-                    self.statusMessage = "No music"
+                    self.statusMessage = "🎵 Ready to sync"
                 }
                 // Always update widgets
                 self.updateWidgetSharedData()
@@ -426,10 +463,10 @@ class LyricSyncManager: ObservableObject {
                 if !loadedLyrics.isEmpty {
                     print("[Resume] ✅ Found existing lyrics for Apple Music - starting sync")
                     startSyncing()
-                    statusMessage = "Auto-synced"
+                    statusMessage = "🎯 Perfect sync"
                 } else {
                     loadLyricsForCurrentSong()
-                    statusMessage = "Loading..."
+                    statusMessage = "🔍 Searching lyrics..."
                 }
                 Task { await self.smartLiveActivityUpdate() }
             } else {
@@ -464,7 +501,7 @@ class LyricSyncManager: ObservableObject {
         self.manualSyncStartTime = nil
         self.simulatedPlaybackStartTime = nil
         
-        if SpotifyManager.shared.isLoggedIn {
+        if shouldUseSpotify {
              SpotifyManager.shared.fetchCurrentTrack { [weak self] track in
                 guard let self = self else { return }
                 if let track = track {
@@ -491,7 +528,7 @@ class LyricSyncManager: ObservableObject {
                     // Start or update Live Activity
                     Task { await self.smartLiveActivityUpdate() }
                     
-                    self.statusMessage = "Syncing..."
+                    self.statusMessage = "🎼 Syncing..."
                 } else {
                     print("[Start] ❌ No current track found")
                     self.statusMessage = "No music. Start a song and try again."
@@ -512,7 +549,7 @@ class LyricSyncManager: ObservableObject {
                     startSyncing()
                 }
                 Task { await self.smartLiveActivityUpdate() }
-                statusMessage = "Syncing..."
+                statusMessage = "🎼 Syncing..."
             } else {
                 statusMessage = "Waiting..."
             }
@@ -523,7 +560,7 @@ class LyricSyncManager: ObservableObject {
     // MARK: - Now Playing Observation
     
     func startNowPlayingObservation(timeout: TimeInterval = 8.0) {
-        guard !SpotifyManager.shared.isLoggedIn else { return }
+        guard !shouldUseSpotify else { return }
         nowPlayingTimer?.invalidate()
         nowPlayingTimeoutTimer?.invalidate()
         nowPlayingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -532,7 +569,7 @@ class LyricSyncManager: ObservableObject {
         nowPlayingTimeoutTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
             guard let self = self else { return }
             if self.nowPlayingTitle.isEmpty {
-                self.statusMessage = "Auto-detection failed. Search manually."
+                self.statusMessage = "🔧 Manual sync needed"
                 self.manualSearchEnabled = true
             }
         }
@@ -540,9 +577,17 @@ class LyricSyncManager: ObservableObject {
 
     private func updateNowPlayingInfo() {
         let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        print("[AppleMusic] 🔍 Now Playing Info: \(info?.description ?? "nil")")
+        
         let title = info?[MPNowPlayingInfoPropertyTitle] as? String ?? ""
         let artist = info?[MPNowPlayingInfoPropertyArtist] as? String ?? ""
+        let album = info?[MPNowPlayingInfoPropertyAlbumTitle] as? String ?? ""
+        let elapsedTime = info?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
+        
+        print("[AppleMusic] 📊 Extracted - Title: '\(title)', Artist: '\(artist)', Album: '\(album)', Elapsed: \(elapsedTime)")
+        
         if title != lastNowPlayingTitle || artist != lastNowPlayingArtist {
+            print("[AppleMusic] 🎵 Song changed detected")
             self.nowPlayingTimeoutTimer?.invalidate()
             lastNowPlayingTitle = title
             lastNowPlayingArtist = artist
@@ -550,10 +595,15 @@ class LyricSyncManager: ObservableObject {
             self.nowPlayingTitle = title
             self.nowPlayingArtist = artist
             self.loadLyricsForCurrentSong()
+        } else {
+            print("[AppleMusic] ✅ Same song still playing")
         }
     }
 
     private func resetStateForNewSong() {
+        // Cancel any ongoing lyrics fetch to prevent caching under wrong song
+        lyricsCancellable?.cancel()
+        
         self.loadedLyrics = []
         self.staticLyrics = nil
         // Don't clear currentLine if we have an active Live Activity - preserve it during transition
@@ -580,7 +630,7 @@ class LyricSyncManager: ObservableObject {
         let title = parts.count > 1 ? parts.dropFirst().joined(separator: "-").trimmingCharacters(in: .whitespacesAndNewlines) : cleanedQuery
         
         guard !title.isEmpty else {
-            self.statusMessage = "Enter a song title."
+            self.statusMessage = "✏️ Enter a song title"
             return
         }
         
@@ -590,89 +640,354 @@ class LyricSyncManager: ObservableObject {
         self.loadLyricsForCurrentSong()
     }
 
-    // MARK: - Local & Web Lyric Fetching
+    // MARK: - Local & Web Lyric Fetching with Enhanced Performance
     
     func loadLyricsForCurrentSong() {
-        let filename = filenameFor(title: nowPlayingTitle, artist: nowPlayingArtist)
-        if let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-            let lyricsFolderURL = documentsURL.appendingPathComponent("Lyrics")
-            let fileURL = lyricsFolderURL.appendingPathComponent("\(filename).lrc")
-
-            // Check if cached file exists and is within 30-day limit
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                do {
-                    let fileAttributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-                    if let modificationDate = fileAttributes[FileAttributeKey.modificationDate] as? Date {
-                        let daysSinceLastAccess = Calendar.current.dateComponents([.day], from: modificationDate, to: Date()).day ?? 0
-                        
-                        if daysSinceLastAccess <= 30 {
-                            // File is fresh, load from cache
-                            if let lrcContent = try? String(contentsOf: fileURL) {
-                                let parsedLyrics = WebLyricsFetcher.parseLRC(lrcContent)
-                                self.loadedLyrics = parsedLyrics
-                                
-                                // Update access time by touching the file's modification date
-                                try? FileManager.default.setAttributes([FileAttributeKey.modificationDate: Date()], ofItemAtPath: fileURL.path)
-                                
-                                self.statusMessage = "Cached"
-                                self.startSyncing()
-                                // GENTLE UPDATE: Just update current lyric for cached lyrics
-                                if let activity = self.activity {
-                                    let currentLyric = self.currentLine.isEmpty ? "♪ \(self.nowPlayingTitle) - Cached lyrics loaded!" : self.currentLine
-                                    self.updateLiveActivity(lyric: currentLyric)
-                                    print("[CachedLyricsLoaded] ✅ Updated Live Activity with cached lyrics")
-                                } else {
-                                    Task { await self.smartLiveActivityUpdate() }
-                                }
-                                return
-                            }
-                        } else {
-                            // File hasn't been accessed in 30+ days, remove it
-                            try? FileManager.default.removeItem(at: fileURL)
-                            self.statusMessage = "Cache expired"
-                        }
-                    }
-                } catch {
-                    print("Error checking file attributes: \(error)")
-                }
-            }
-        }
-
-        // BACKGROUND-OPTIMIZED: Quick lyrics fetching with extended background time
-        let query = "\(nowPlayingArtist) \(nowPlayingTitle)"
-        let appState = UIApplication.shared.applicationState
+        print("[LyricSync] 🚀 Loading lyrics with enhanced performance for: '\(nowPlayingTitle)' by '\(nowPlayingArtist)'")
         
+        // Use cleaned search terms for consistent cache behavior
+        let cleanedArtist = cleanSearchQuery(nowPlayingArtist)
+        let cleanedTitle = cleanSearchQuery(nowPlayingTitle)
+        
+        print("[LyricSync] 🔍 Cache lookup with cleaned terms: '\(cleanedTitle)' by '\(cleanedArtist)'")
+        
+        // STEP 1: Check high-performance SQLite cache first
+        if let cached = cacheManager.getCachedLyrics(artist: cleanedArtist, title: cleanedTitle) {
+            print("[LyricSync] ⚡ SQLite cache hit! Loading instantly...")
+            DispatchQueue.main.async {
+                self.processCachedLyrics(cached)
+            }
+            return
+        }
+        
+        // STEP 2: Check legacy file cache (for migration)
+        if let legacyLyrics = checkLegacyFileCache() {
+            print("[LyricSync] 📁 Legacy file cache hit, migrating to SQLite...")
+            DispatchQueue.main.async {
+                self.processLegacyLyrics(legacyLyrics)
+            }
+            return
+        }
+        
+        // STEP 3: Parallel API fetching for fastest results
+        fetchLyricsFromMultipleSources()
+    }
+    
+    private func processCachedLyrics(_ result: LyricResult) {
+        // Parse lyrics with standard LRC parser
+        let enhancedEntries = EnhancedLRCParser.parse(result.lyrics)
+        self.loadedLyrics = enhancedEntries.map { (time: $0.time, line: $0.text) }
+        
+        self.statusMessage = "⚡ Instant cache hit"
+        self.startSyncing()
+        
+        // Update Live Activity with instant lyrics
+        if let activity = self.activity {
+            let currentLyric = self.currentLine.isEmpty ? "♪ \(self.nowPlayingTitle) - Cached lyrics loaded!" : self.currentLine
+            self.updateLiveActivity(lyric: currentLyric)
+        } else {
+            Task { await self.smartLiveActivityUpdate() }
+        }
+    }
+    
+    private func processLegacyLyrics(_ lrcContent: String) {
+        // Parse with standard LRC parser
+        let enhancedEntries = EnhancedLRCParser.parse(lrcContent)
+        self.loadedLyrics = enhancedEntries.map { (time: $0.time, line: $0.text) }
+        
+        // Migrate to SQLite cache
+        let result = LyricResult(
+            lyrics: lrcContent,
+            source: .lrclib, // Assume LRCLib for legacy files
+            hasTimestamps: lrcContent.contains("["),
+            wordLevel: false
+        )
+        cacheManager.cacheLyrics(result, artist: cleanSearchQuery(nowPlayingArtist), title: cleanSearchQuery(nowPlayingTitle))
+        
+        self.statusMessage = "📁 Migrated to fast cache"
+        self.startSyncing()
+        
+        // Update Live Activity
+        if let activity = self.activity {
+            let currentLyric = self.currentLine.isEmpty ? "♪ \(self.nowPlayingTitle) - Lyrics loaded!" : self.currentLine
+            self.updateLiveActivity(lyric: currentLyric)
+        } else {
+            Task { await self.smartLiveActivityUpdate() }
+        }
+    }
+    
+    private func fetchLyricsFromMultipleSources() {
+        print("[LyricSync] 🌐 Fetching from multiple sources in parallel...")
+        self.statusMessage = "Searching multiple sources..."
+        
+        // Cancel any existing request
+        lyricsCancellable?.cancel()
+        
+        // First, try Apple Music official lyrics if available
         Task {
-            // Request extended background time for lyrics fetching
-            var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-            if appState != .active {
-                backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "LyricsFetch") {
-                    print("[Background] ⏰ Background lyrics fetch task expired")
-                    UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            if let appleMusicLyrics = await tryAppleMusicLyrics() {
+                await MainActor.run {
+                    self.processAppleMusicLyrics(appleMusicLyrics)
                 }
-                print("[Background] 🎵 Started background lyrics fetch task")
+                return
             }
             
-            self.statusMessage = "Searching..."
-            let results = await WebLyricsFetcher.search(for: query)
-            
-            if results.isEmpty {
-                self.statusMessage = "Not found"
-                self.autoSelectedFirstResult = false
-            } else if results.count == 1 {
-                self.autoSelectedFirstResult = false
-                self.selectSearchResult(results.first!)
-            } else {
-                self.autoSelectedFirstResult = true
-                self.tryAutoSelectFirstResult(results: results)
-            }
-            
-            // End background task if it was started
-            if backgroundTaskID != .invalid {
-                print("[Background] ✅ Ending background lyrics fetch task")
-                UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            // Fallback to third-party sources
+            await MainActor.run {
+                self.fetchFromThirdPartySources()
             }
         }
+    }
+    
+    private func tryAppleMusicLyrics() async -> String? {
+        print("[AppleMusic] 🎵 Attempting to get official Apple Music lyrics")
+        print("[AppleMusic] 🔐 Apple Music authorized: \(appleMusicManager.isAuthorized)")
+        
+        // Get current Apple Music track
+        guard let currentTrack = await universalMusicService.getCurrentTrack(),
+              currentTrack.source == .appleMusic,
+              let appleMusicSong = currentTrack.appleMusicSong else {
+            print("[AppleMusic] ❌ No Apple Music track found or not Apple Music source")
+            return nil
+        }
+        
+        print("[AppleMusic] 📀 Found Apple Music track: '\(appleMusicSong.title)' by '\(appleMusicSong.artistName)'")
+        
+        // Check if this matches our current playing track with fuzzy matching
+        let songTitle = appleMusicSong.title.lowercased().trimmingCharacters(in: .whitespaces)
+        let songArtist = appleMusicSong.artistName.lowercased().trimmingCharacters(in: .whitespaces)
+        let currentTitle = nowPlayingTitle.lowercased().trimmingCharacters(in: .whitespaces)
+        let currentArtist = nowPlayingArtist.lowercased().trimmingCharacters(in: .whitespaces)
+        
+        print("[AppleMusic] 🔍 Comparing:")
+        print("[AppleMusic]    Apple Music: '\(songTitle)' by '\(songArtist)'")
+        print("[AppleMusic]    Now Playing: '\(currentTitle)' by '\(currentArtist)'")
+        
+        // More forgiving matching - check if significant parts match
+        let titleMatch = songTitle.contains(currentTitle) || currentTitle.contains(songTitle) ||
+                        self.calculateSimilarity(songTitle, currentTitle) > 0.8
+        let artistMatch = songArtist.contains(currentArtist) || currentArtist.contains(songArtist) ||
+                         self.calculateSimilarity(songArtist, currentArtist) > 0.8
+        
+        print("[AppleMusic] 🎯 Match results - Title: \(titleMatch), Artist: \(artistMatch)")
+        
+        if titleMatch && artistMatch {
+            print("[AppleMusic] ✅ Track matches, attempting to get official lyrics")
+            let lyrics = await appleMusicManager.getOfficialLyrics(for: appleMusicSong)
+            print("[AppleMusic] 📝 Official lyrics result: \(lyrics != nil ? "Found" : "Not available (expected - MusicKit limitation)")")
+            return lyrics
+        }
+        
+        print("[AppleMusic] ❌ Track match failed")
+        return nil
+    }
+    
+    private func processAppleMusicLyrics(_ lyrics: String) {
+        print("[LyricSync] 🎵 Got official Apple Music lyrics")
+        
+        // Cache the Apple Music result
+        let result = LyricResult(
+            lyrics: lyrics,
+            source: .lrclib, // Use LRCLib as default source identifier
+            hasTimestamps: lyrics.contains("["),
+            wordLevel: false
+        )
+        
+        cacheManager.cacheLyrics(
+            result,
+            artist: cleanSearchQuery(nowPlayingArtist),
+            title: cleanSearchQuery(nowPlayingTitle),
+            duration: nil
+        )
+        
+        // Parse with standard LRC parser
+        let enhancedEntries = EnhancedLRCParser.parse(lyrics)
+        self.loadedLyrics = enhancedEntries.map { (time: $0.time, line: $0.text) }
+        
+        self.statusMessage = "🎵 Official Apple Music lyrics"
+        
+        // Haptic feedback for successful loading
+        HapticManager.shared.lyricsLoaded()
+        
+        self.startSyncing()
+        
+        // Update Live Activity with official lyrics
+        if let activity = self.activity {
+            let currentLyric = self.currentLine.isEmpty ? "♪ \(self.nowPlayingTitle) - Official lyrics loaded!" : self.currentLine
+            self.updateLiveActivity(lyric: currentLyric)
+        } else {
+            Task { await self.smartLiveActivityUpdate() }
+        }
+    }
+    
+    private func fetchFromThirdPartySources() {
+        print("[LyricSync] 🌐 Fetching from multiple sources in parallel...")
+        self.statusMessage = "Searching multiple sources..."
+        
+        // Cancel any existing request
+        lyricsCancellable?.cancel()
+        
+        // Capture the current song info to prevent caching under wrong key if song changes
+        let fetchArtist = self.nowPlayingArtist
+        let fetchTitle = self.nowPlayingTitle
+        
+        lyricsCancellable = lyricsService.fetchLyrics(
+            artist: fetchArtist,
+            title: fetchTitle,
+            duration: nil // Duration not available in SpotifyTrack
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] result in
+            guard let self = self else { return }
+            
+            if !result.lyrics.isEmpty {
+                print("[LyricSync] ✅ Got lyrics from \(result.source.rawValue)")
+                
+                // Cache the result for future instant loading - use captured song info
+                self.cacheManager.cacheLyrics(
+                    result,
+                    artist: self.cleanSearchQuery(fetchArtist),
+                    title: self.cleanSearchQuery(fetchTitle),
+                    duration: nil // Duration not available in SpotifyTrack
+                )
+                
+                // Parse with standard LRC parser
+                let enhancedEntries = EnhancedLRCParser.parse(result.lyrics)
+                self.loadedLyrics = enhancedEntries.map { (time: $0.time, line: $0.text) }
+                
+                self.statusMessage = "🌐 Live from \(result.source.rawValue)"
+                
+                // Haptic feedback for successful loading
+                HapticManager.shared.lyricsLoaded()
+                
+                // Auto-start if we have playback info
+                let nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
+                let elapsedTime = nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
+                
+                // For Apple Music, also check if we have track info and playback state
+                let hasAppleMusicInfo = !self.nowPlayingTitle.isEmpty && !self.nowPlayingArtist.isEmpty
+                let appleMusicPlaybackTime = self.shouldUseSpotify ? 0 : (self.universalMusicService.playbackTime > 0 ? self.universalMusicService.playbackTime : 0)
+                
+                // Auto-sync if we have valid playback time from either source
+                if elapsedTime > 0 || appleMusicPlaybackTime > 0 {
+                    // We have real playback time, start syncing immediately
+                    if elapsedTime > 0 {
+                        self.setLyricSyncOffset(milliseconds: Int(elapsedTime * 1000))
+                    } else if appleMusicPlaybackTime > 0 {
+                        self.setLyricSyncOffset(milliseconds: Int(appleMusicPlaybackTime * 1000))
+                    }
+                    self.startSyncing()
+                    self.statusMessage = "🎯 Perfect sync"
+                } else if hasAppleMusicInfo && self.universalMusicService.playbackState == .playing {
+                    // Apple Music is playing but we don't have precise time yet - start from beginning
+                    self.simulatedPlaybackStartTime = Date()
+                    self.startSyncing()
+                    self.statusMessage = "🎼 Syncing from start"
+                } else {
+                    // No reliable playback time available - manual sync needed
+                    self.simulatedPlaybackStartTime = Date()
+                    self.statusMessage = "Tap a line to sync."
+                }
+                
+                self.startSyncing()
+                
+                // Update Live Activity with new lyrics
+                if let activity = self.activity {
+                    let currentLyric = self.currentLine.isEmpty ? "♪ \(self.nowPlayingTitle) - Lyrics loaded!" : self.currentLine
+                    self.updateLiveActivity(lyric: currentLyric)
+                } else {
+                    Task { await self.smartLiveActivityUpdate() }
+                }
+                
+                // Save to legacy file system for compatibility (can be removed later)
+                self.saveLyricsToFile(lrcContent: result.lyrics, for: fetchTitle, artist: fetchArtist)
+                
+            } else {
+                print("[LyricSync] ❌ No lyrics found from any source")
+                
+                // Try retry mechanism for failed fetches
+                self.retryLyricsFetch(retryCount: 0)
+            }
+        }
+    }
+    
+    /// Retry lyrics fetching with exponential backoff
+    private func retryLyricsFetch(retryCount: Int, maxRetries: Int = 2) {
+        guard retryCount < maxRetries else {
+            print("[Retry] ❌ Max retries (\(maxRetries)) exceeded, giving up")
+            
+            // Provide more helpful error messages after all retries fail
+            if shouldUseSpotify && !SpotifyManager.shared.isLoggedIn {
+                self.statusMessage = "⚠️ Connect Spotify for better lyrics"
+            } else if !shouldUseSpotify && !appleMusicManager.isAuthorized {
+                self.statusMessage = "⚠️ Authorize Apple Music for official lyrics"
+            } else {
+                self.statusMessage = "🤷‍♂️ No lyrics available - try manual search"
+                self.manualSearchEnabled = true
+            }
+            
+            self.autoSelectedFirstResult = false
+            
+            // Clear any stale lyrics data
+            self.loadedLyrics = []
+            self.currentLine = ""
+            self.currentLineIndex = nil
+            
+            return
+        }
+        
+        let delaySeconds = pow(2.0, Double(retryCount)) // Exponential backoff: 1s, 2s, 4s...
+        print("[Retry] 🔄 Retrying lyrics fetch (attempt \(retryCount + 1)/\(maxRetries + 1)) after \(delaySeconds)s delay")
+        
+        self.statusMessage = "🔄 Retrying... (\(retryCount + 1)/\(maxRetries + 1))"
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds) { [weak self] in
+            guard let self = self else { return }
+            
+            // Check if song changed during retry delay
+            if self.nowPlayingTitle != self.nowPlayingTitle || self.nowPlayingArtist != self.nowPlayingArtist {
+                print("[Retry] ❌ Song changed during retry delay, aborting")
+                return
+            }
+            
+            // Try fetching again
+            self.fetchFromThirdPartySources()
+        }
+    }
+    
+    private func checkLegacyFileCache() -> String? {
+        let filename = filenameFor(title: nowPlayingTitle, artist: nowPlayingArtist)
+        guard let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        
+        let lyricsFolderURL = documentsURL.appendingPathComponent("Lyrics")
+        let fileURL = lyricsFolderURL.appendingPathComponent("\(filename).lrc")
+        
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            do {
+                let fileAttributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+                if let modificationDate = fileAttributes[FileAttributeKey.modificationDate] as? Date {
+                    let daysSinceLastAccess = Calendar.current.dateComponents([.day], from: modificationDate, to: Date()).day ?? 0
+                    
+                    if daysSinceLastAccess <= 30 {
+                        // File is fresh, load from cache
+                        if let lrcContent = try? String(contentsOf: fileURL) {
+                            // Update access time
+                            try? FileManager.default.setAttributes([FileAttributeKey.modificationDate: Date()], ofItemAtPath: fileURL.path)
+                            return lrcContent
+                        }
+                    } else {
+                        // File is expired, remove it
+                        try? FileManager.default.removeItem(at: fileURL)
+                    }
+                }
+            } catch {
+                print("[LyricSync] Error checking legacy file: \(error)")
+            }
+        }
+        
+        return nil
     }
     
     func selectSearchResult(_ result: LrclibSearchResult) {
@@ -693,8 +1008,19 @@ class LyricSyncManager: ObservableObject {
                     HapticManager.shared.lyricsLoaded()
                     
                     if MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0 <= 0 {
-                        self.simulatedPlaybackStartTime = Date()
-                        self.statusMessage = "Tap a line to sync."
+                        // For Apple Music, also check if we have track info and playback state
+                        let hasAppleMusicInfo = !self.nowPlayingTitle.isEmpty && !self.nowPlayingArtist.isEmpty
+                        
+                        if hasAppleMusicInfo && self.universalMusicService.playbackState == .playing {
+                            // Apple Music is playing but we don't have precise time yet - start from beginning
+                            self.simulatedPlaybackStartTime = Date()
+                            self.startSyncing()
+                            self.statusMessage = "🎼 Syncing from start"
+                        } else {
+                            // No reliable playback time available - manual sync needed
+                            self.simulatedPlaybackStartTime = Date()
+                            self.statusMessage = "Tap a line to sync."
+                        }
                     }
                     
                     self.startSyncing()
@@ -1389,5 +1715,161 @@ class LyricSyncManager: ObservableObject {
         } catch {
             print("[Cache] ⚠️ Error cleaning cache: \(error)")
         }
+    }
+    
+    // MARK: - Search Query Cleaning (Match LyricsService behavior)
+    
+    private func cleanSearchQuery(_ query: String) -> String {
+        return query
+            .replacingOccurrences(of: " - ", with: " ")
+            .replacingOccurrences(of: " (feat.", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: " (ft.", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: " feat.", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: " ft.", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: " featuring", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: ")", with: "")
+            .replacingOccurrences(of: "[", with: "")
+            .replacingOccurrences(of: "]", with: "")
+            .trimmingCharacters(in: .whitespaces)
+    }
+    @Published var showingManualTiming: Bool = false
+    private var originalLyrics: [LyricEntry] = []
+    
+    func showManualTimingEditor() {
+        // Save original lyrics for potential reset
+        originalLyrics = loadedLyrics
+        showingManualTiming = true
+    }
+    
+    func updateLyricTiming(at index: Int, to newTime: TimeInterval) {
+        guard loadedLyrics.indices.contains(index) else { return }
+        
+        loadedLyrics[index].time = newTime
+        
+        // Sort lyrics by time to maintain proper order
+        loadedLyrics.sort { $0.time < $1.time }
+        
+        // Update current line index if needed
+        if let currentIndex = currentLineIndex,
+           currentIndex < loadedLyrics.count {
+            // Find the current line after sorting
+            let currentLine = loadedLyrics[currentIndex].line
+            if let newIndex = loadedLyrics.firstIndex(where: { $0.line == currentLine }) {
+                currentLineIndex = newIndex
+            }
+        }
+    }
+    
+    func applyGlobalTimingOffset(_ offset: TimeInterval) {
+        for i in loadedLyrics.indices {
+            loadedLyrics[i].time = max(0, loadedLyrics[i].time + offset)
+        }
+    }
+    
+    func saveManualTimingAdjustments() {
+        // Convert back to LRC format and save
+        let lrcContent = generateLRCContent(from: loadedLyrics)
+        
+        // Cache the updated lyrics
+        let result = LyricResult(
+            lyrics: lrcContent,
+            source: .lrclib,
+            hasTimestamps: true,
+            wordLevel: false
+        )
+        
+        cacheManager.cacheLyrics(
+            result,
+            artist: cleanSearchQuery(nowPlayingArtist),
+            title: cleanSearchQuery(nowPlayingTitle),
+            duration: nil
+        )
+        
+        // Also save to legacy file for compatibility
+        saveLyricsToFile(lrcContent: lrcContent, for: nowPlayingTitle, artist: nowPlayingArtist)
+        
+        statusMessage = "✏️ Manual timing saved"
+        showingManualTiming = false
+    }
+    
+    func cancelManualTimingAdjustments() {
+        // Restore original lyrics
+        loadedLyrics = originalLyrics
+        showingManualTiming = false
+    }
+    
+    private func generateLRCContent(from lyrics: [LyricEntry]) -> String {
+        var lrcLines: [String] = []
+        
+        // Add metadata
+        lrcLines.append("[ti:\\(nowPlayingTitle)]")
+        lrcLines.append("[ar:\\(nowPlayingArtist)]")
+        lrcLines.append("[by:Lyracalise - Manual Timing]")
+        lrcLines.append("")
+        
+        // Add timed lyrics
+        for lyric in lyrics {
+            let minutes = Int(lyric.time) / 60
+            let seconds = lyric.time.truncatingRemainder(dividingBy: 60)
+            let timeTag = String(format: "[%02d:%05.2f]", minutes, seconds)
+            lrcLines.append("\(timeTag)\(lyric.line)")
+        }
+        
+        return lrcLines.joined(separator: "\\n")
+    }
+    
+    /// Check Apple Music authorization status and request if needed
+    private func checkAppleMusicStatus() {
+        print("[AppleMusic] 🔍 Checking Apple Music status")
+        print("[AppleMusic] 🔐 Current authorization: \(appleMusicManager.isAuthorized ? "Authorized" : "Not authorized")")
+        
+        if !appleMusicManager.isAuthorized {
+            print("[AppleMusic] ⚠️ Apple Music not authorized, requesting authorization")
+            Task {
+                let authorized = await appleMusicManager.requestMusicAuthorization()
+                print("[AppleMusic] 📋 Authorization result: \(authorized ? "Granted" : "Denied")")
+                
+                if authorized {
+                    print("[AppleMusic] ✅ Apple Music authorized, can now access official lyrics")
+                } else {
+                    print("[AppleMusic] ❌ Apple Music authorization denied")
+                }
+            }
+        } else {
+            print("[AppleMusic] ✅ Apple Music already authorized")
+        }
+    }
+    
+    private func levenshteinDistance(_ s1: String, _ s2: String) -> Int {
+        let s1Array = Array(s1)
+        let s2Array = Array(s2)
+        
+        var dp = Array(repeating: Array(repeating: 0, count: s2Array.count + 1), count: s1Array.count + 1)
+        
+        for i in 0...s1Array.count {
+            dp[i][0] = i
+        }
+        
+        for j in 0...s2Array.count {
+            dp[0][j] = j
+        }
+        
+        for i in 1...s1Array.count {
+            for j in 1...s2Array.count {
+                if s1Array[i-1] == s2Array[j-1] {
+                    dp[i][j] = dp[i-1][j-1]
+                } else {
+                    dp[i][j] = min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]) + 1
+                }
+            }
+        }
+        
+        return dp[s1Array.count][s2Array.count]
+    }
+    
+    private func calculateSimilarity(_ s1: String, _ s2: String) -> Double {
+        let distance = levenshteinDistance(s1, s2)
+        let maxLength = max(s1.count, s2.count)
+        return maxLength == 0 ? 1.0 : 1.0 - Double(distance) / Double(maxLength)
     }
 }

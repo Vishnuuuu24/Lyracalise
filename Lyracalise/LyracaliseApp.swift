@@ -7,12 +7,18 @@
 
 import SwiftUI
 import BackgroundTasks
+import MusicKit
 
 @main
 struct LyracaliseApp: App {
     init() {
         // Register background tasks on app launch
         BackgroundTaskScheduler.shared.registerBackgroundTasks()
+        
+        // Initialize Apple Music manager
+        Task {
+            _ = await AppleMusicManager.shared.requestMusicAuthorization()
+        }
     }
     
     var body: some Scene {

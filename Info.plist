@@ -7,6 +7,13 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
+		<string>background-processing</string>
+		<string>background-fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.vishnu.lyracalise.refresh</string>
+		<string>com.vishnu.lyracalise.predictive</string>
 	</array>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>This app needs access to your music playback info to display lyrics.</string>

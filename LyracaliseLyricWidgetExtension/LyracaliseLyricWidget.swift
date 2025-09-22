@@ -1,5 +1,5 @@
 //
-//  LyricEntry.swift
+//  LyricEntry.swif            LyricEntry(date: Date(), lyric: "Sample lyric line", previousLyric: "Previous line", nextLyric: "Next line", songTitle: "Sample Song", artist: "Sample Artist")
 //  Lyracalise
 //
 //  Created by Vishnu Vardhan on 27/6/25.
@@ -113,78 +113,290 @@ struct LyricProvider: TimelineProvider {
 }
 
 struct LyricWidgetView: View {
-    var entry: LyricEntry
+    let entry: LyricEntry
+    
     var body: some View {
-        // Determine if we're in a default state
-        let isDefaultState = entry.lyric.isEmpty || 
-                           entry.lyric == "No lyric" || 
-                           entry.lyric == "Start Lyracalise" ||
-                           entry.songTitle.isEmpty || 
-                           entry.songTitle == "No song" ||
-                           entry.songTitle == "No music playing"
+        mediumWidgetView
+    }
+    
+    // MARK: - Accessory Views
+    
+    private var inlineView: some View {
+        let displayText = isDefaultState ? "Lyracalise" : 
+                         entry.lyric.isEmpty ? "\(entry.songTitle) - \(entry.artist)" : entry.lyric
         
+        return Text(displayText)
+            .font(.caption2)
+            .lineLimit(1)
+    }
+    
+    private var circularView: some View {
         ZStack {
-            if isDefaultState {
-                VStack(spacing: 8) {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(.white.opacity(0.8))
-                    
-                    Text("Lyracalise")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
-                    
-                    if !entry.lyric.isEmpty && entry.lyric != "No lyric" {
-                        Text(entry.lyric)
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.7))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                    }
-                }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            } else {
-                VStack {
-                    Spacer(minLength: 0)
-                    Text(entry.lyric)
-                        .font(.system(size: 36, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .shadow(color: .black.opacity(0.4), radius: 2, x: 0, y: 1)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.3)
-                        .allowsTightening(true)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                    Spacer()
-                    HStack {
-                        Text(entry.songTitle)
-                            .font(.footnote)
-                            .foregroundColor(.white)
-                            .shadow(color: .black.opacity(0.4), radius: 1, x: 0, y: 1)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.3)
-                            .allowsTightening(true)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(entry.artist)
-                            .font(.footnote)
-                            .foregroundColor(.white)
-                            .shadow(color: .black.opacity(0.4), radius: 1, x: 0, y: 1)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.3)
-                            .allowsTightening(true)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .padding([.horizontal, .bottom], 4)
+            Circle()
+                .fill(.thinMaterial)
+            
+            VStack(spacing: 2) {
+                Text("♪")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.primary)
+                
+                if !isDefaultState && !entry.lyric.isEmpty {
+                    Text(String(entry.lyric.prefix(10)) + "...")
+                        .font(.system(size: 8, weight: .medium))
+                        .lineLimit(1)
+                        .foregroundColor(.secondary)
                 }
             }
         }
+    }
+    
+    private var rectangularView: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if isDefaultState {
+                HStack {
+                    Text("♪")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.primary)
+                    
+                    Text("Lyracalise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.primary)
+                }
+            } else {
+                Text(entry.lyric.isEmpty ? "No lyrics" : entry.lyric)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(2)
+                    .foregroundColor(.primary)
+                
+                if !entry.songTitle.isEmpty {
+                    Text("\(entry.songTitle) - \(entry.artist)")
+                        .font(.system(size: 10, weight: .medium))
+                        .lineLimit(1)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(4)
+    }
+    
+    // MARK: - System Widget Views
+    
+    private var smallWidgetView: some View {
+        ZStack {
+            VStack(spacing: 8) {
+                if isDefaultState {
+                    Text("Lyracalise")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundColor(.primary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                } else {
+                    // Main lyric display (centered, prominent)
+                    Text(entry.lyric)
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundColor(.primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .minimumScaleFactor(0.3)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.horizontal, 8)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
         .containerBackground(for: .widget) { Color.clear }
+    }
+    
+    private var mediumWidgetView: some View {
+        ZStack {
+            if isDefaultState {
+                defaultStateView
+            } else {
+                // Lyrics take up the entire space
+                Text(entry.lyric)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundColor(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .minimumScaleFactor(0.3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 24) // Space for song info overlay
+                
+                // Song info overlay at bottom
+                VStack {
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Text(entry.songTitle)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary.opacity(0.8))
+                            .lineLimit(1)
+                        
+                        Text("•")
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundColor(.secondary.opacity(0.5))
+                        
+                        Text(entry.artist)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.secondary.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+            }
+        }
+        .containerBackground(for: .widget) { Color.clear }
+    }
+    
+    private var largeWidgetView: some View {
+        ZStack {
+            if isDefaultState {
+                defaultStateView
+            } else {
+                // Lyrics take up the entire space
+                Text(entry.lyric)
+                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                    .foregroundColor(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(8)
+                    .minimumScaleFactor(0.3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 32) // Space for song info overlay
+                
+                // Song info overlay at bottom
+                VStack {
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Text(entry.songTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.secondary.opacity(0.8))
+                            .lineLimit(1)
+                        
+                        Text("•")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.secondary.opacity(0.5))
+                        
+                        Text(entry.artist)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondary.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+        }
+        .containerBackground(for: .widget) { Color.clear }
+    }
+    
+    private var extraLargeWidgetView: some View {
+        ZStack {
+            if isDefaultState {
+                VStack(spacing: 20) {
+                    Text("Lyracalise")
+                        .font(.system(size: 48, weight: .bold))
+                        .foregroundColor(.primary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    
+                    Text("Open app to start lyrics")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                // Lyrics take up the entire space
+                Text(entry.lyric)
+                    .font(.system(size: 44, weight: .bold, design: .rounded))
+                    .foregroundColor(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(10)
+                    .minimumScaleFactor(0.3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 40) // Space for song info overlay
+                
+                // Song info overlay at bottom
+                VStack {
+                    Spacer()
+                    VStack(spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(entry.songTitle)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.secondary.opacity(0.8))
+                                .lineLimit(1)
+                            
+                            Text("•")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.secondary.opacity(0.5))
+                            
+                            Text(entry.artist)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.secondary.opacity(0.7))
+                                .lineLimit(1)
+                        }
+                        
+                        Text("Now Playing")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondary.opacity(0.6))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+        .containerBackground(for: .widget) { Color.clear }
+    }
+    
+    private var defaultWidgetView: some View {
+        mediumWidgetView // Fallback to medium
+    }
+    
+    // MARK: - Helper Views
+    
+    private var defaultStateView: some View {
+        VStack(spacing: 16) {
+            Text("Lyracalise")
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundColor(.primary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+            
+            if !entry.lyric.isEmpty && entry.lyric != "No lyric" {
+                Text(entry.lyric)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+    
+    // MARK: - Computed Properties
+    
+    private var isDefaultState: Bool {
+        entry.lyric.isEmpty || 
+        entry.lyric == "No lyric" || 
+        entry.lyric == "Start Lyracalise" ||
+        entry.songTitle.isEmpty || 
+        entry.songTitle == "No song" ||
+        entry.songTitle == "No music playing"
     }
 }
 
@@ -204,7 +416,7 @@ struct LyracaliseLyricWidget: Widget {
             .accessoryRectangular,
             .accessoryInline
         ])
-        .configurationDisplayName("Current Lyric")
+                        .configurationDisplayName("Current Lyric")
         .description("Shows the current lyric line for the playing song.")
     }
 }

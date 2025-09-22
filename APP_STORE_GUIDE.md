@@ -108,3 +108,54 @@ Secondary: Entertainment
 3. **IMPORTANT**: Set up app store metadata and descriptions
 4. **IMPORTANT**: Create privacy policy and support documentation
 5. **NICE TO HAVE**: Enhanced error messages and user guidance
+
+---
+
+## Background Modes Rationale (What to enable and why)
+
+- `audio`: Allows more consistent background timers/polling while media is playing. Aligns with music-related experiences.
+- `background-processing`: For periodic maintenance (cache cleanup) when the system grants time.
+- `remote-notification`: Future expansion for server-triggered refreshes (optional at present).
+
+Not enabled: `location` (not required; would raise privacy review scope), `voip`, `external-accessory`, etc.
+
+---
+
+## Privacy Policy Guidance
+
+- State clearly: no analytics, no third‑party tracking, lyrics cached locally, Spotify tokens secured in Keychain.
+- Mention App Group data sharing for widgets and Live Activities state.
+- Clarify background networking is limited to lyrics fetch and now‑playing checks; no location collection.
+- Provide contact email and support URL.
+
+Template outline:
+- What data we collect (none personal), what we store (lyrics files, tokens), where (device only), retention (30‑day cache), and user control (remove app to erase data).
+
+---
+
+## Assets & Metadata
+
+- App Icon: 1024×1024 source + Xcode asset catalog sizes.
+- Screenshots: 6.7", 6.5", 5.5" (and iPad if Universal later). Show Live Activity, Widgets, main lyrics screen, caching speed, and premium UI.
+- Description: Use the section above (“App Store Description”).
+- Keywords: Provided above.
+- Support URL and Privacy Policy URL: add to App Store Connect.
+
+---
+
+## Release Build Checklist
+
+- Scheme set to `Release` for all targets.
+- Bitcode N/A; strip debug symbols as appropriate.
+- Remove test/unneeded files from bundle.
+- Verify Info.plist privacy strings exist in app and extensions.
+- Confirm App Group id across all entitlements.
+- Live Activity/Widget working on device in Release.
+
+---
+
+## Known Review Sensitivities
+
+- Background behavior: ensure descriptions match actual background usage; avoid implying continuous tracking.
+- Spotify: do not ship hardcoded client secrets; ensure the OAuth flow is production‑safe.
+- Lyrics sources: ensure TOS compliance; cache is for user convenience, not redistribution.

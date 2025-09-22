@@ -192,3 +192,80 @@ Lyracalise is a personal-use iOS app that displays synced lyrics for the current
     - One-tap Stop
 
 ---
+
+## Comprehensive Guide (2025-09)
+
+### Build Matrix & Targets
+- Targets: `Lyracalise` (app), `LyracaliseWidget`, `LyracaliseLyricWidgetExtension`
+- Minimum iOS: 16+
+- Required capabilities: App Groups, Background Modes, Live Activities (ActivityKit), Widgets (WidgetKit)
+
+### Setup Steps
+1) Open `Lyracalise.xcodeproj` and set signing for all targets.
+2) Verify App Group: `group.com.vishnu.lyracalise` is present in all entitlements.
+3) Configure Spotify credentials (see Configuration).
+4) Run on a real device to validate Live Activities/Widgets.
+
+### Configuration & Secrets
+- Place credentials in `Config/Secrets.xcconfig` and reference in build settings, or use `Config/Secrets.swift` placeholders locally.
+- Keys required:
+   - `SPOTIFY_CLIENT_ID`
+   - `SPOTIFY_CLIENT_SECRET`
+   - `SPOTIFY_REDIRECT_URI`
+- Tokens are stored in Keychain; limited values mirrored to App Group `UserDefaults` for widgets/extensions.
+
+### Background Modes (Rationale)
+- Enabled: `audio` (keeps timers/polling practical while media is active), `background-processing` (maintenance), `remote-notification` (future server-side nudges).
+- Not used: `location` (not necessary; avoids privacy friction) and other unrelated modes.
+
+### Background Networking: BackgroundSessionManager
+File: `Managers/BackgroundSessionManager.swift`
+- Uses `URLSessionConfiguration.background(withIdentifier:)` with `sessionSendsLaunchEvents = true` and `shouldUseExtendedBackgroundIdleMode = true`.
+- Tracks pending request completions by `taskDescription`.
+- Refreshes Spotify token if expired, then retries.
+- On completion, writes current track info and flags into shared `UserDefaults` and calls `WidgetCenter.shared.reloadAllTimelines()`.
+- Important: Execution is system-discretionary; tasks may be deferred based on battery/network.
+
+### Live Activities Behavior
+- Single-activity policy: no stacking; stale activities are cleaned when necessary.
+- On song change, existing activity is updated in place. If update fails (invalidated by system), we mark for restart and re-create when the app returns to foreground.
+- While lyrics are loading, a transitional message like `♪ <Title> - Loading lyrics…` keeps the activity visible.
+
+### Widgets
+- Widgets read App Group keys (`currentLyric`, `songTitle`, `artist`, flags) and refresh via `WidgetCenter` reloads on updates.
+- Fonts auto-fit, glassy background, and no stale data after Stop/Terminate.
+
+### Local Cache
+- Documents/`Lyrics/` stores `.lrc` files named `Title - Artist.lrc`.
+- 30-day freshness window; each access touches modification date; expired files are purged.
+
+### Privacy & Data
+- No analytics, no tracking.
+- Credentials in Keychain; minimal state mirrored to App Group for UI.
+- Location is not collected; not used for tracking.
+
+### Troubleshooting
+- Live Activity vanishes during background song change: it will auto-restart on foreground; transitional text keeps it visible during lyric fetch.
+- Widgets not updating: verify App Group matching across all targets; open app once to reinitialize shared defaults.
+- No lyrics: ensure network connectivity and use manual search; verify cache path permissions.
+
+### Release Checklist (Quick)
+- App icons, screenshots, and store metadata prepared.
+- Privacy policy URL and support URL set.
+- Background modes and privacy strings verified in all `Info.plist` files.
+- Release build created, run on device; widgets and Live Activity verified.
+
+### Platform Roadmap
+- CarPlay: glanceable lyric line using audio app template.
+- macOS (Catalyst): shared SwiftUI UI; menu bar mini-view.
+- Android (Kotlin): ongoing notification for current line + widgets.
+- watchOS (optional): minimal current-line display + controls.
+
+### Known Limitations
+- Background execution governed by iOS policies; exact update cadence may vary.
+- Live Activities cannot be created while fully backgrounded; creation deferred to foreground.
+
+### Support
+- Developer: @Vishnuuuu24
+- Repo: https://github.com/Vishnuuuu24/Lyracalise
+

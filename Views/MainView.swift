@@ -191,8 +191,13 @@ struct MainView: View {
                 }
         }
         .sheet(isPresented: $showSettings) {
-            PremiumSpotifySettingsView(spotifyManager: spotifyManager)
-                .presentationDetents([.medium])
+            ModernSettingsView()
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $lyricSyncManager.showingManualTiming) {
+            ManualTimingView(lyricSyncManager: lyricSyncManager)
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -286,6 +291,19 @@ struct MainView: View {
                 },
                 style: .secondary
             )
+            
+            // Manual Timing Button - only show if lyrics are loaded
+            if !lyricSyncManager.loadedLyrics.isEmpty {
+                LiquidGlassButton(
+                    title: "Timing",
+                    systemImage: "slider.horizontal.3",
+                    action: {
+                        HapticManager.shared.impact(.press)
+                        lyricSyncManager.showManualTimingEditor()
+                    },
+                    style: .secondary
+                )
+            }
         }
     }
     
@@ -646,6 +664,9 @@ struct PremiumSpotifySettingsView: View {
                 // Action button
                 actionButton
                 
+                // Debug section
+                debugSection
+                
                 Spacer()
             }
             .padding(24)
@@ -735,6 +756,30 @@ struct PremiumSpotifySettingsView: View {
                 style: .primary
             )
         }
+    }
+    
+    private var debugSection: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text("Debug")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            
+            PremiumButton(
+                title: "Clear Cache",
+                systemImage: "trash.circle",
+                action: {
+                    HapticManager.shared.impact(.critical)
+                    LyricsCacheManager.shared.clearAllCache()
+                },
+                style: .secondary
+            )
+        }
+        .padding()
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
 
